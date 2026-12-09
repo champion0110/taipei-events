@@ -4,11 +4,14 @@ on:
   schedule:
     - cron: "17 21 * * *"   # 台灣時間每天 05:17
   workflow_dispatch:         # 可在 Actions 頁面手動執行
+  issues:
+    types: [labeled, unlabeled, edited, closed, reopened]   # 投稿加上或拿掉「核准」時重建
   push:
     branches: [main]
 
 permissions:
   contents: read
+  issues: read
   pages: write
   id-token: write
 
@@ -18,6 +21,8 @@ concurrency:
 
 jobs:
   build:
+    # 投稿相關的變動只在跟「核准」有關時才重建
+    if: github.event_name != 'issues' || contains(github.event.issue.labels.*.name, '核准') || github.event.label.name == '核准'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -28,6 +33,7 @@ jobs:
       - name: 抓取活動資料
         env:
           TZ: Asia/Taipei
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 build_data.py
       - name: 準備網站檔案
         run: |

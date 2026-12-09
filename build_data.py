@@ -6,13 +6,19 @@
   2. 新北市政府「活動訊息」開放資料
   3. 活動通 Accupass：民間、企業、品牌舉辦的台北活動（讀取活動頁公開的 schema.org 資料）
   4. 台北世貿／南港展覽館展覽檔期表：企業與公協會主辦的展覽
-  5. markets.json：手動整理的固定市集（每週重複）
+  5. 各場地官網（venue_sources.py）：華山、松菸、北流、小巨蛋、TICC、Legacy、Zepp、花博公園
+  6. 民眾投稿：GitHub Issues 上加了「核准」標籤的投稿（.github/ISSUE_TEMPLATE/submit-event.yml）
+  7. markets.json：手動整理的固定市集（每週重複）
   另外 venues.json 是熱門場地清單：用來在活動通搜尋，以及網頁的「場地」篩選
 
 用法：python3 build_data.py
 """
 import hashlib, html, json, re, os, time, urllib.parse, urllib.request
+import sys
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import venue_sources  # noqa: E402  同資料夾的場地官網抓取
 from datetime import date, datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,6 +97,31 @@ def guess_cat(text, default="15"):
         if re.search(pat, text):
             return c
     return default
+
+APPROVED_LABEL = "核准"
+
+def norm_title(t):
+    return re.sub(r"[\s　\-–—_|｜:：·・,，.。!！?？'\"「」『』《》()（）【】\[\]]", "", (t or "").lower())
+
+def parse_issue_form(body):
+    """GitHub 表單投稿的內容是「### 欄位名」接著值。"""
+    out = {}
+    for name, val in re.findall(r"^###\s+(.+?)\s*\n(.*?)(?=^###\s|\Z)", body, re.S | re.M):
+        val = val.strip()
+        out[name.strip()] = "" if val == "_No response_" else val
+    return out
+
+def parse_when(s, end=False):
+    m = re.search(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?", s or "")
+    if not m:
+        return None
+    y, mo, d, hh, mm = m.groups()
+    try:
+        if hh is None:
+            return datetime(int(y), int(mo), int(d), 23 if end else 0, 59 if end else 0)
+        return datetime(int(y), int(mo), int(d), int(hh), int(mm))
+    except ValueError:
+        return None
 
 class Builder:
     def __init__(self):
@@ -192,7 +223,7 @@ class Builder:
         ids = ids[:ACCUPASS_MAX_EVENTS]
         with ThreadPoolExecutor(ACCUPASS_WORKERS) as pool:
             pages = list(pool.map(polite, [f"https://www.accupass.com/event/{i}" for i in ids]))
-        seen_titles = {e["t"] for e in self.events}
+        seen_titles = {norm_title(e["t"]) for e in self.events}
         for i, page in zip(ids, pages):
             url = f"https://www.accupass.com/event/{i}"
             ev = None
@@ -223,9 +254,9 @@ class Builder:
             if not self.in_window(st, en) or (en - st).days > 200:
                 continue
             title = strip_tags(ev.get("name"))
-            if not title or title in seen_titles:
+            if not title or norm_title(title) in seen_titles:
                 continue
-            seen_titles.add(title)
+            seen_titles.add(norm_title(title))
             desc = strip_tags(ev.get("description"))
             org = ev.get("organizer") or {}
             org = (org[0] if isinstance(org, list) and org else org) if not isinstance(org, dict) else org
@@ -305,6 +336,84 @@ class Builder:
                          u=url, src="台北世貿／南港展覽館", unit=strip_tags(cells[2].replace("<br />", "、")),
                          desc="", hit=0, tk="")
 
+    def official(self):
+        """各場地官網。同名活動合併成多場次；已經有的活動（標題相同）就略過。"""
+        have = {norm_title(e["t"]) for e in self.events}
+        def get(url):
+            try:
+                return get_html(url)
+            finally:
+                time.sleep(1)
+        for name, fn in venue_sources.ALL:
+            try:
+                items = fn(get)
+            except Exception as ex:
+                print(f"[警告] {name} 官網失敗：{ex}", flush=True)
+                continue
+            groups = {}
+            for x in items:
+                en = max(x["en"], x["st"])
+                if not x["t"] or not self.in_window(x["st"], en) or (en - x["st"]).days > 400:
+                    continue
+                groups.setdefault((x["t"], x["venue"]), []).append(x)
+            added = 0
+            for (title, venue), xs in groups.items():
+                if norm_title(title) in have:
+                    continue
+                have.add(norm_title(title))
+                x = xs[0]
+                area, dist = area_of(x["addr"])
+                v = self.venue(venue, x["addr"], area or "台北市", dist, None, None)
+                sess = sorted({(y["st"].strftime("%Y-%m-%dT%H:%M"), max(y["en"], y["st"]).strftime("%Y-%m-%dT%H:%M"))
+                               for y in xs})
+                self.add(id="v-" + hashlib.md5(f"{x['src']}{title}".encode()).hexdigest()[:10], t=title,
+                         c=x.get("cat") or guess_cat(title, "6"),
+                         s=[[a, b, v, x.get("price", "")] for a, b in sess], u=x["u"], src=x["src"], unit="",
+                         desc="", hit=0, tk=x.get("tk", ""))
+                added += 1
+            print(f"  {name}：{added} 個", flush=True)
+
+    def submissions(self):
+        """GitHub Issues 投稿：只收加了「核准」標籤的。"""
+        repo = os.environ.get("GITHUB_REPOSITORY", "champion0110/taipei-events")
+        headers = {"User-Agent": "taipei-events-builder", "Accept": "application/vnd.github+json"}
+        if os.environ.get("GITHUB_TOKEN"):
+            headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+        label = urllib.parse.quote(APPROVED_LABEL)
+        issues = []
+        for page in range(1, 6):
+            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues?labels={label}&state=all"
+                                         f"&per_page=100&page={page}", headers=headers)
+            batch = json.load(urllib.request.urlopen(req, timeout=60))
+            issues += [i for i in batch if "pull_request" not in i]
+            if len(batch) < 100:
+                break
+        for it in issues:
+            f = parse_issue_form(it.get("body") or "")
+            title = f.get("活動名稱", "").strip()
+            st, en = parse_when(f.get("開始時間", "")), parse_when(f.get("結束時間", ""), end=True)
+            if not title or not st:
+                print(f"  [略過] 投稿 #{it['number']}：活動名稱或開始時間格式不對", flush=True)
+                continue
+            if en is None:  # 沒填結束時間：有開始時刻就算兩小時，只有日期就算整天
+                en = st.replace(hour=23, minute=59) if (st.hour, st.minute) == (0, 0) else st + timedelta(hours=2)
+            en = max(en, st)
+            if not self.in_window(st, en):
+                continue
+            addr = f.get("地址", "").strip()
+            area, dist = area_of(addr)
+            if not area:
+                area = {"台北市": "台北市", "新北市": "新北市", "基隆市": "基隆市", "桃園市": "桃園市"}.get(f.get("地區", "").strip(), "台北市")
+            v = self.venue(f.get("地點名稱", "").strip() or addr, addr, area, dist, None, None)
+            url = f.get("活動網址", "").strip()
+            tk = {"免費": "free", "需購票或付費報名": "paid"}.get(f.get("是否需要購票", "").strip(), "")
+            cats = {"音樂": "1", "戲劇舞蹈": "2", "展覽": "6", "親子": "4", "講座課程": "7", "電影": "8", "市集": "market"}
+            self.add(id=f"gh-{it['number']}", t=title[:120], c=cats.get(f.get("類型", "").strip(), "15"),
+                     s=[[st.strftime("%Y-%m-%dT%H:%M"), en.strftime("%Y-%m-%dT%H:%M"), v, f.get("票價", "").strip()[:40]]],
+                     u=url if re.match(r"https?://", url) else it["html_url"], src="民眾投稿",
+                     unit=f.get("主辦單位", "").strip()[:60], desc=re.sub(r"\s+", " ", f.get("活動簡介", ""))[:160],
+                     hit=0, tk=tk)
+
     def markets(self):
         for m in json.load(open(os.path.join(HERE, "markets.json"), encoding="utf-8")):
             v = self.venue(m["venue"], m["addr"], m["area"], m["dist"], m.get("lat"), m.get("lng"))
@@ -320,7 +429,8 @@ class Builder:
 
 def main():
     b = Builder()
-    for name, step in (("文化部", b.culture), ("新北市", b.ntpc), ("活動通", b.accupass),
+    for name, step in (("文化部", b.culture), ("新北市", b.ntpc), ("場地官網", b.official),
+                       ("民眾投稿", b.submissions), ("活動通", b.accupass),
                        ("世貿／南港展覽館", b.twtc), ("市集", b.markets)):
         n = len(b.events)
         try:
@@ -334,7 +444,7 @@ def main():
     norm = lambda x: (x or "").lower().replace("臺", "台").replace(" ", "")
     for v in b.venues:  # 標記每個場地屬於哪個熱門場地（網頁「場地」篩選用）
         hay = norm(v["n"] + v["a"])
-        v["p"] = next((i for i, p in enumerate(places) if any(norm(m) in hay for m in p["match"])), -1)
+        v["p"] = [i for i, p in enumerate(places) if any(norm(m) in hay for m in p["match"])]
     data = {"updated": datetime.now().strftime("%Y-%m-%d %H:%M"), "places": [p["name"] for p in places],
             "venues": b.venues, "events": b.events}
     with open(os.path.join(HERE, "events.json"), "w", encoding="utf-8") as f:

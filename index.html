@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>台北週末去哪玩</title>
+<meta name="claude:search" content="搜尋台北、新北、基隆、桃園近期藝文活動的網頁，資料來自文化部藝文活動開放資料與新北市政府活動。可以依日期（今天、本週末、下週末、自訂）、地區、類型與關鍵字篩選，也能依是否需要購票篩選。資料也包含新北市政府活動與固定假日市集。版面像捷運路線圖，每一天是一個站，活動依類型標上不同路線顏色。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 輕快、實用，像週五下班前翻的城市活動手冊
+   IDEA: 台北捷運路線圖——每天是一站，每類活動是一條路線顏色
+   PICTURE: 一條粗的時間線貫穿結果，站點寫著日期，活動掛在站旁
+   COLOUR and TYPE: 白底黑字，捷運紅藍綠橘棕紫做類型色；Noto Sans TC 900 + 400
+   LAYOUT: 標題與篩選在上、結果清單即主畫面；窄螢幕篩選列橫向捲動 */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14171c,#eef1f5);--mute:light-dark(#5b6472,#9aa4b2);--line:light-dark(#e4e7ec,#252b35);--card:light-dark(#fff,#151a22);--soft:light-dark(#f3f5f8,#1a2029);
+--music:#e3002c;--stage:#0070bd;--exhibit:#008659;--kids:#f8b61c;--talk:#c48c31;--film:#8246af;--market:#d9488b;--other:#6b7280}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+.wrap{max-width:1040px;margin:0 auto;padding:0 max(4vw,16px)}
+header{padding:28px 0 8px;position:relative}
+.rail{display:block;width:100%;height:28px;margin-bottom:14px}
+h1{font-size:clamp(32px,6vw,48px);line-height:1.05;font-weight:900;margin:0;text-wrap:balance}
+.sub{color:var(--mute);margin:8px 0 0;font-size:15px}
+.panel{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 0 10px;border-bottom:1px solid var(--line)}
+.search{display:flex;gap:8px}
+.search input{flex:1;font:inherit;font-size:16px;padding:11px 14px;border:2px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);min-height:46px}
+.search input:focus-visible,button:focus-visible,input[type=date]:focus-visible{outline:3px solid var(--stage);outline-offset:2px}
+.row{display:flex;gap:8px;margin-top:10px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.row::-webkit-scrollbar{display:none}
+.row .lbl{flex:none;font-size:13px;color:var(--mute);align-self:center;width:2.6em}
+.chip{flex:none;font:inherit;font-size:15px;min-height:40px;padding:6px 14px;border-radius:999px;border:2px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip i{width:10px;height:10px;border-radius:50%;background:var(--c);display:inline-block}
+.chip.cat[aria-pressed=true]{background:var(--c);border-color:var(--c);color:#fff}
+.chip.cat[aria-pressed=true] i{background:#fff}
+.custom{display:none;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;font-size:15px}
+.custom.on{display:flex}
+.custom input{font:inherit;font-size:16px;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);min-height:44px}
+.status{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline;margin:18px 0 6px}
+.status b{font-size:20px}
+.status select{font:inherit;font-size:15px;padding:6px 8px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--ink);min-height:40px}
+.line{position:relative;padding-left:44px;margin:12px 0 40px}
+.line::before{content:"";position:absolute;left:14px;top:10px;bottom:10px;width:8px;border-radius:4px;background:var(--ink)}
+.stn{position:relative;margin:26px 0 10px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.stn::before{content:"";position:absolute;left:-39px;top:6px;width:18px;height:18px;border-radius:50%;background:var(--bg);border:5px solid var(--ink)}
+.stn h2{margin:0;font-size:24px;font-weight:900;line-height:1.2}
+.stn span{color:var(--mute);font-size:14px}
+.ev{position:relative;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:10px 0;display:grid;grid-template-columns:76px minmax(0,1fr);gap:4px 14px}
+.ev::before{content:"";position:absolute;left:-34px;top:20px;width:12px;height:12px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px var(--bg)}
+.tm{font-weight:900;font-size:20px;line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tm small{display:block;font-size:13px;font-weight:500;color:var(--mute)}
+.ev h3{margin:0;font-size:17px;line-height:1.4;font-weight:700}
+.ev h3 a{text-decoration:none}.ev h3 a:hover{text-decoration:underline}
+.meta{grid-column:2;color:var(--mute);font-size:14px;display:flex;flex-wrap:wrap;gap:4px 14px}
+.meta a{color:var(--mute)}
+.tag{display:inline-block;font-size:13px;font-weight:700;color:#fff;background:var(--c);padding:1px 8px;border-radius:6px;margin-right:6px;vertical-align:2px}
+.tag.k{color:#1d1600}
+.free{color:var(--exhibit);font-weight:700}.paid{font-weight:700;color:var(--ink)}
+.desc{grid-column:2;font-size:14px;margin:2px 0 0;color:var(--ink);opacity:.85}
+.more{display:block;margin:20px auto;font:inherit;font-weight:700;padding:12px 26px;border-radius:999px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;min-height:44px}
+.more[hidden]{display:none}
+.empty{padding:40px 0;color:var(--mute);text-align:center}
+.empty button{margin-top:12px}
+footer{border-top:1px solid var(--line);padding:20px 0 40px;color:var(--mute);font-size:13px}
+@media(max-width:600px){.panel{position:static}.ev{grid-template-columns:minmax(0,1fr)}.meta,.desc{grid-column:1}.tm{font-size:17px}.tm small{display:inline;margin-left:6px}.line{padding-left:34px}.line::before{left:9px;width:6px}.stn::before{left:-32px;width:16px;height:16px;border-width:4px}.ev::before{left:-29px}}
+@media(prefers-reduced-motion:no-preference){.ev{animation:in .25s ease-out both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <svg class="rail" viewBox="0 0 600 28" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 8H180L196 20H600" stroke="#e3002c" stroke-width="5" fill="none"/>
+    <path d="M0 14H240L252 6H600" stroke="#0070bd" stroke-width="5" fill="none"/>
+    <path d="M0 20H120L132 14H600" stroke="#008659" stroke-width="5" fill="none" opacity=".9"/>
+  </svg>
+  <h1>台北週末去哪玩</h1>
+  <p class="sub" id="sub">正在載入大台北的藝文活動…</p>
+</header>
+
+<div class="panel">
+  <form class="search" id="f"><input id="q" type="search" placeholder="搜尋活動、場地、區域，例如：華山、親子、爵士" aria-label="關鍵字" autocomplete="off"></form>
+  <div class="row" id="when" role="group" aria-label="日期"><span class="lbl">日期</span></div>
+  <div class="custom" id="custom"><label>從 <input type="date" id="d1"></label><label>到 <input type="date" id="d2"></label></div>
+  <div class="row" id="where" role="group" aria-label="地區"><span class="lbl">地區</span></div>
+  <div class="row" id="what" role="group" aria-label="類型"><span class="lbl">類型</span></div>
+  <div class="row" id="ticket" role="group" aria-label="購票"><span class="lbl">購票</span></div>
+</div>
+
+<div class="status"><div><b id="count">—</b> <span id="range" class="sub"></span></div>
+  <label class="sub">排序 <select id="sort"><option value="time">依時間</option><option value="hot">依熱門度</option></select></label></div>
+<div id="out" class="line" aria-live="polite"></div>
+<button class="more" id="moreBtn" hidden>顯示更多活動</button>
+
+<footer>資料來源：文化部「藝文活動」開放資料（<a href="https://cloud.culture.tw/" rel="noopener">cloud.culture.tw</a>）、新北市政府「活動訊息」開放資料（<a href="https://data.ntpc.gov.tw/" rel="noopener">data.ntpc.gov.tw</a>），以及手動整理的固定假日市集。「需購票」依票價或售票網站判斷，「未標示」代表資料沒寫，不一定免費。場次、票價與是否售完請以主辦單位頁面為準。<span id="upd"></span></footer>
+</div>
+
+<script>
+{
+const CATS=[
+ {k:'music',n:'音樂',c:'var(--music)',ids:['1','5','17']},
+ {k:'stage',n:'戲劇舞蹈',c:'var(--stage)',ids:['2','3','11']},
+ {k:'exhibit',n:'展覽',c:'var(--exhibit)',ids:['6']},
+ {k:'kids',n:'親子',c:'var(--kids)',ids:['4']},
+ {k:'talk',n:'講座課程',c:'var(--talk)',ids:['7','19']},
+ {k:'film',n:'電影',c:'var(--film)',ids:['8']},
+ {k:'market',n:'市集',c:'var(--market)',ids:['market']},
+ {k:'other',n:'其他',c:'var(--other)',ids:[]}];
+const catOf=id=>CATS.find(c=>c.ids.includes(id))||CATS[CATS.length-1];
+const AREAS=['台北市','新北市','基隆市','桃園市'];
+const WHEN=[['today','今天'],['weekend','本週末'],['nextwk','下週末'],['7d','未來 7 天'],['30d','未來 30 天'],['custom','自訂']];
+const WD='日一二三四五六';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const key=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const fromKey=k=>{const[y,m,d]=k.split('-').map(Number);return new Date(y,m-1,d)};
+const addDays=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const label=k=>{const d=fromKey(k);return `${d.getMonth()+1}/${d.getDate()}（${WD[d.getDay()]}）`};
+const isFree=p=>/免費|免票|自由入場|自由參加|^0元?$/.test(p);
+const TK=[['','全部'],['free','免費'],['paid','需購票'],['unk','未標示']];
+
+const store={get(){try{return JSON.parse(localStorage.getItem('tpe-ev-filters')||'{}')}catch{return{}}},set(v){try{localStorage.setItem('tpe-ev-filters',JSON.stringify(v))}catch{}}};
+const saved=store.get();
+const S={q:'',when:saved.when||'weekend',areas:new Set(saved.areas||[]),cats:new Set(saved.cats||[]),tk:saved.tk||'',sort:saved.sort||'time',d1:'',d2:'',shown:40};
+let DATA=null;
+
+const $=id=>document.getElementById(id);
+const chip=(attrs,inner,on)=>`<button type="button" class="chip ${attrs.cls||''}" ${attrs.data} style="${attrs.style||''}" aria-pressed="${on}">${inner}</button>`;
+function drawChips(){
+  $('when').innerHTML='<span class="lbl">日期</span>'+WHEN.map(([k,n])=>chip({data:`data-w="${k}"`},n,S.when===k)).join('');
+  $('where').innerHTML='<span class="lbl">地區</span>'+chip({data:'data-a=""'},'全部',!S.areas.size)+AREAS.map(a=>chip({data:`data-a="${a}"`},a,S.areas.has(a))).join('');
+  $('what').innerHTML='<span class="lbl">類型</span>'+chip({data:'data-c=""'},'全部',!S.cats.size)+CATS.map(c=>chip({cls:'cat',data:`data-c="${c.k}"`,style:`--c:${c.c}`},`<i></i>${c.n}`,S.cats.has(c.k))).join('');
+  $('ticket').innerHTML='<span class="lbl">購票</span>'+TK.map(([k,n])=>chip({data:`data-tk="${k}"`},n,S.tk===k)).join('');
+  $('custom').classList.toggle('on',S.when==='custom');
+  $('sort').value=S.sort;
+}
+function range(){
+  const t=new Date();t.setHours(0,0,0,0);const dow=t.getDay();
+  if(S.when==='today')return[key(t),key(t)];
+  if(S.when==='weekend'){if(dow===0)return[key(t),key(t)];const sat=addDays(t,6-dow);return[key(sat),key(addDays(sat,1))]}
+  if(S.when==='nextwk'){const sat=addDays(t,(dow===0?6:6-dow)+7);return[key(sat),key(addDays(sat,1))]}
+  if(S.when==='7d')return[key(t),key(addDays(t,6))];
+  if(S.when==='30d')return[key(t),key(addDays(t,29))];
+  const a=S.d1||key(t),b=S.d2||a;return a<=b?[a,b]:[b,a];
+}
+function compute(){
+  const[from,to]=range(),q=S.q.trim().toLowerCase().split(/\s+/).filter(Boolean),V=DATA.venues;
+  const hits=[];
+  for(const e of DATA.events){
+    const cat=catOf(e.c);
+    if(S.cats.size&&!S.cats.has(cat.k))continue;
+    const ss=e.s.filter(s=>s[0].slice(0,10)<=to&&s[1].slice(0,10)>=from&&(!S.areas.size||S.areas.has(V[s[2]].c)||(V[s[2]].c==='大台北'&&(S.areas.has('台北市')||S.areas.has('新北市')))));
+    if(!ss.length)continue;
+    if(S.tk&&(e.tk||'unk')!==S.tk)continue;
+    if(q.length){const hay=(e.t+' '+e.unit+' '+e.desc+' '+cat.n+' '+ss.map(s=>V[s[2]].n+V[s[2]].a+V[s[2]].d).join(' ')).toLowerCase();if(!q.every(w=>hay.includes(w)))continue}
+    const f=ss[0],sd=f[0].slice(0,10),ed=f[1].slice(0,10);
+    const long=ed>sd;
+    hits.push({e,cat,ss,f,long,day:long?'':(sd<from?from:sd)});
+  }
+  return{from,to,hits};
+}
+function card(h){
+  const{e,cat,ss,f}=h,v=DATA.venues[f[2]];
+  const allDay=f[0].slice(11)==='00:00'&&f[1].slice(11)==='23:59';
+  const tm=h.long?`<div class="tm">${esc(+f[1].slice(5,7))}/${esc(+f[1].slice(8,10))}<small>展期至</small></div>`
+    :allDay?'<div class="tm">全天<small>時間見官網</small></div>':`<div class="tm">${esc(f[0].slice(11,16))}<small>${f[1].slice(11,16)!==f[0].slice(11,16)?'到 '+esc(f[1].slice(11,16)):''}</small></div>`;
+  const price=e.tk==='free'?'<span class="free">免費</span>':e.tk==='paid'?`<span class="paid">需購票${f[3]?'・'+esc(f[3].slice(0,40)):''}</span>`:'<span>購票資訊未標示</span>';
+  const map=v.lat?`https://www.google.com/maps/search/?api=1&query=${v.lat},${v.lng}`:`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v.n+' '+v.a)}`;
+  const extra=ss.length>1?`<span>這段期間共 ${ss.length} 場</span>`:'';
+  const link=/^https?:\/\//.test(e.u)?e.u:'';
+  return `<article class="ev" style="--c:${cat.c}">${tm}<h3><span class="tag ${cat.k==='kids'?'k':''}">${esc(cat.n)}</span>${link?`<a href="${esc(link)}" rel="noopener">${esc(e.t)}</a>`:esc(e.t)}</h3>
+  <div class="meta"><span><a href="${esc(map)}" rel="noopener">${esc(v.n)}</a>${v.d?'・'+esc(v.c.replace('市',''))+esc(v.d):''}</span>${price}${extra}${e.src?`<span>${esc(e.src)}</span>`:''}</div>
+  ${e.desc?`<p class="desc">${esc(e.desc)}</p>`:''}</article>`;
+}
+function render(){
+  if(!DATA)return;
+  const{from,to,hits}=compute();
+  const byHot=(a,b)=>b.e.hit-a.e.hit;
+  $('count').textContent=`${hits.length} 個活動`;
+  $('range').textContent=from===to?label(from):`${label(from)} – ${label(to)}`;
+  if(!hits.length){$('out').innerHTML=`<div class="empty">這段時間沒有符合條件的活動。<br><button class="more" id="reset" type="button">清除篩選</button></div>`;$('moreBtn').hidden=true;return}
+  let groups=[];
+  if(S.sort==='hot'){groups=[['熱門活動','',hits.slice().sort(byHot)]]}
+  else{
+    const days={};for(const h of hits)if(!h.long)(days[h.day]??=[]).push(h);
+    groups=Object.keys(days).sort().map(d=>[label(d),'',days[d].sort((a,b)=>a.f[0].slice(11).localeCompare(b.f[0].slice(11)))]);
+    const longs=hits.filter(h=>h.long).sort(byHot);
+    if(longs.length)groups.push(['期間都可以去','展覽與長期活動',longs]);
+  }
+  let left=S.shown,html='';
+  for(const[g,sub,list]of groups){if(left<=0)break;const part=list.slice(0,left);left-=part.length;
+    html+=`<div class="stn"><h2>${esc(g)}</h2><span>${esc(sub)} ${list.length} 個</span></div>`+part.map(card).join('')}
+  $('out').innerHTML=html;
+  $('moreBtn').hidden=hits.length<=S.shown;
+}
+const save=()=>store.set({when:S.when==='custom'?'weekend':S.when,areas:[...S.areas],cats:[...S.cats],tk:S.tk,sort:S.sort});
+const update=()=>{S.shown=40;drawChips();render();save()};
+document.querySelector('.panel').addEventListener('click',ev=>{
+  const b=ev.target.closest('button.chip');if(!b)return;const d=b.dataset;
+  if('w' in d)S.when=d.w;
+  else if('a' in d){if(!d.a)S.areas.clear();else S.areas.has(d.a)?S.areas.delete(d.a):S.areas.add(d.a)}
+  else if('c' in d){if(!d.c)S.cats.clear();else S.cats.has(d.c)?S.cats.delete(d.c):S.cats.add(d.c)}
+  else if('tk' in d)S.tk=d.tk;
+  update();
+});
+$('out').addEventListener('click',ev=>{if(ev.target.id==='reset'){S.q='';$('q').value='';S.areas.clear();S.cats.clear();S.tk='';S.when='30d';update()}});
+let tmr;$('q').addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(()=>{S.q=$('q').value;S.shown=40;render()},150)});
+$('f').addEventListener('submit',ev=>{ev.preventDefault();S.q=$('q').value;render()});
+$('d1').addEventListener('change',()=>{S.d1=$('d1').value;render()});
+$('d2').addEventListener('change',()=>{S.d2=$('d2').value;render()});
+$('sort').addEventListener('change',()=>{S.sort=$('sort').value;update()});
+$('moreBtn').addEventListener('click',()=>{S.shown+=40;render()});
+const t0=new Date();$('d1').value=key(t0);$('d2').value=key(addDays(t0,7));S.d1=$('d1').value;S.d2=$('d2').value;
+drawChips();
+fetch('events.json').then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{
+  DATA=d;
+  $('sub').textContent=`台北、新北、基隆、桃園近期 ${d.events.length} 個藝文活動、政府活動與市集，挑個日期就知道週末去哪。`;
+  $('upd').textContent=` 資料更新：${d.updated}。`;
+  render();
+}).catch(()=>{$('sub').textContent='活動資料載入失敗，請重新整理頁面再試一次。'});
+}
+</script>
+</body>
+</html>

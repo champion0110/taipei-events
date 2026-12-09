@@ -1,0 +1,48 @@
+name: 每日更新活動資料並部署
+
+on:
+  schedule:
+    - cron: "17 21 * * *"   # 台灣時間每天 05:17
+  workflow_dispatch:         # 可在 Actions 頁面手動執行
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 抓取活動資料
+        env:
+          TZ: Asia/Taipei
+        run: python3 build_data.py
+      - name: 準備網站檔案
+        run: |
+          mkdir -p _site
+          cp index.html events.json _site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

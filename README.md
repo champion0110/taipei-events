@@ -1,0 +1,21 @@
+# 台北週末去哪玩
+
+搜尋台北、新北、基隆、桃園近期活動的網站。可以依日期、地區、類型、是否需要購票、關鍵字篩選。
+
+## 資料來源
+- 文化部「藝文活動」開放資料（cloud.culture.tw）
+- 新北市政府「活動訊息」開放資料（data.ntpc.gov.tw）
+- `markets.json`：手動整理的固定假日市集，可以自行增減
+
+## 自動更新
+`.github/workflows/update.yml` 每天台灣時間 05:17 執行 `build_data.py` 產生 `events.json`，再部署到 GitHub Pages。
+如果抓到的活動數量異常偏少，該次不部署，網站保留前一天的資料。
+
+## 新增市集
+編輯 `markets.json`，`days` 用 0=週日、1=週一 … 6=週六。
+
+## 本機預覽
+```
+python3 build_data.py
+python3 -m http.server 8000
+```

@@ -5,7 +5,13 @@
 ## 資料來源
 - 文化部「藝文活動」開放資料（cloud.culture.tw）
 - 新北市政府「活動訊息」開放資料（data.ntpc.gov.tw）
+- 活動通 Accupass：企業、品牌、民間單位舉辦的台北活動（讀取活動頁公開的 schema.org 資料，限速 4 條連線）
+- 台北世貿／南港展覽館展覽檔期表：企業與公協會主辦的展覽
 - `markets.json`：手動整理的固定假日市集，可以自行增減
+
+## 熱門場地
+`venues.json` 列出熱門場地：`match` 是用來比對場地名稱或地址的字，`search` 是拿去活動通搜尋的關鍵字。
+網頁上的「場地」下拉選單就是這份清單，想新增場地直接編輯這個檔案。
 
 ## 自動更新
 `.github/workflows/update.yml` 每天台灣時間 05:17 執行 `build_data.py` 產生 `events.json`，再部署到 GitHub Pages。

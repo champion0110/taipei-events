@@ -4,17 +4,32 @@
 資料來源
   1. 文化部「藝文活動」開放資料（全台，篩出北北基桃）
   2. 新北市政府「活動訊息」開放資料
-  3. markets.json：手動整理的固定市集（每週重複）
+  3. 活動通 Accupass：民間、企業、品牌舉辦的台北活動（讀取活動頁公開的 schema.org 資料）
+  4. 台北世貿／南港展覽館展覽檔期表：企業與公協會主辦的展覽
+  5. markets.json：手動整理的固定市集（每週重複）
+  另外 venues.json 是熱門場地清單：用來在活動通搜尋，以及網頁的「場地」篩選
 
 用法：python3 build_data.py
 """
-import json, re, os, urllib.request
+import hashlib, html, json, re, os, time, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CULTURE = "https://cloud.culture.tw/frontsite/trans/SearchShowAction.do?method=doFindTypeJ&category=all"
 NTPC = "https://data.ntpc.gov.tw/api/datasets/029e3fc2-1927-4534-8702-da7323be969b/json?size=2000"
 HORIZON_DAYS = 120
+UA = "Mozilla/5.0 (compatible; taipei-events-builder; +https://github.com/champion0110/taipei-events)"
+ACCUPASS_KEYWORDS = ["", "音樂", "展覽", "市集", "親子", "講座", "工作坊", "手作", "派對", "運動", "路跑", "戶外",
+                     "美食", "品酒", "咖啡", "讀書會", "電影", "藝術", "設計", "科技", "創業", "免費", "瑜珈", "攝影",
+                     "寵物", "動漫", "遊戲", "脫口秀", "交友", "導覽"]
+# 熱門場地也拿來搜尋（場地清單與網頁的「場地」篩選共用 venues.json）
+ACCUPASS_MAX_EVENTS = 1000   # 每天最多讀幾個活動頁
+ACCUPASS_WORKERS = 4        # 同時連線數，保持小數字避免造成對方負擔
+ACCUPASS_DELAY = 0.3
+TWTC = "https://www.twtc.com.tw/exhibition?p=home"
+TWTC_HALLS = {"世貿一館": "臺北市信義區信義路五段5號", "南港展覽館1館": "臺北市南港區經貿二路1號",
+              "南港展覽館2館": "臺北市南港區經貿二路2號"}
 
 TPE_DIST = "中正 大同 中山 松山 大安 萬華 信義 士林 北投 內湖 南港 文山".split()
 NTPC_DIST = ("板橋 三重 中和 永和 新莊 新店 土城 蘆洲 汐止 樹林 鶯歌 三峽 淡水 瑞芳 五股 泰山 林口 "
@@ -27,6 +42,18 @@ MARKET_RE = re.compile(r"市集|農夫市|農民市|創意市|跳蚤|擺攤|小�
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "taipei-events-builder", "Accept": "application/json"})
     return json.load(urllib.request.urlopen(req, timeout=90))
+
+def get_html(url, data=None):
+    body = urllib.parse.urlencode(data).encode() if data else None
+    req = urllib.request.Request(url, data=body, headers={"User-Agent": UA, "Accept-Language": "zh-TW,zh;q=0.9"})
+    return urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "ignore")
+
+def strip_tags(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+def iso(s):
+    """'2026-12-09T20:00:00+08:00' -> datetime（台灣時間，去掉時區）"""
+    return datetime.strptime(s[:16], "%Y-%m-%dT%H:%M")
 
 def area_of(addr, lat=None, lng=None):
     a = re.sub(r"^\d{3,6}", "", (addr or "").strip().replace(" ", ""))
@@ -58,9 +85,9 @@ def is_free(p):
 def guess_cat(text, default="15"):
     if MARKET_RE.search(text):
         return "market"
-    for pat, c in ((r"親子|兒童|童書|故事|說故事|繪本", "4"), (r"電影|影展|放映", "8"),
-                   (r"演唱|音樂會|音樂|合唱|樂團", "1"), (r"戲劇|劇團|舞蹈|表演", "2"),
-                   (r"講座|課程|工作坊|研習|讀書會|導覽", "7"), (r"展覽|特展|展出|展$", "6")):
+    for pat, c in ((r"親子|兒童|童書|故事|說故事|繪本|孩子|小朋友", "4"), (r"電影|影展|放映", "8"),
+                   (r"演唱|音樂會|音樂|合唱|樂團|爵士|DJ|派對|Live", "1"), (r"戲劇|劇團|舞蹈|表演|脫口秀|即興", "2"),
+                   (r"講座|課程|工作坊|研習|讀書會|導覽|分享會|論壇|體驗|手作|DIY", "7"), (r"展覽|特展|展出|博覽會|展$", "6")):
         if re.search(pat, text):
             return c
     return default
@@ -144,6 +171,140 @@ class Builder:
                      u=e.get("aboutUrl") or "", src="新北市政府", unit=e.get("author") or "",
                      desc=desc[:160], hit=0, tk=tk)
 
+    def accupass(self):
+        def polite(url):
+            try:
+                return get_html(url)
+            except Exception:
+                return ""
+            finally:
+                time.sleep(ACCUPASS_DELAY)
+        venue_kw = [k for v in json.load(open(os.path.join(HERE, "venues.json"), encoding="utf-8")) for k in v["search"]]
+        searches = ["https://www.accupass.com/search?" + urllib.parse.urlencode({"q": kw, "l": "taipei"})
+                    for kw in ACCUPASS_KEYWORDS + venue_kw]
+        ids = []
+        with ThreadPoolExecutor(ACCUPASS_WORKERS) as pool:
+            for page in pool.map(polite, searches):
+                for i in re.findall(r"/event/(\d{10,})", page):
+                    if i not in ids:
+                        ids.append(i)
+        print(f"活動通：搜尋到 {len(ids)} 個活動，讀取前 {min(len(ids), ACCUPASS_MAX_EVENTS)} 個", flush=True)
+        ids = ids[:ACCUPASS_MAX_EVENTS]
+        with ThreadPoolExecutor(ACCUPASS_WORKERS) as pool:
+            pages = list(pool.map(polite, [f"https://www.accupass.com/event/{i}" for i in ids]))
+        seen_titles = {e["t"] for e in self.events}
+        for i, page in zip(ids, pages):
+            url = f"https://www.accupass.com/event/{i}"
+            ev = None
+            for block in re.findall(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', page, re.S):
+                try:
+                    d = json.loads(block)
+                except ValueError:
+                    continue
+                for x in d if isinstance(d, list) else [d]:
+                    if isinstance(x, dict) and x.get("@type") == "Event":
+                        ev = x
+            if not ev or "Online" in (ev.get("eventAttendanceMode") or ""):
+                continue
+            loc = ev.get("location") or {}
+            if isinstance(loc, list):
+                loc = loc[0] if loc else {}
+            addr = loc.get("address") or ""
+            if isinstance(addr, dict):
+                addr = (addr.get("addressRegion") or "") + (addr.get("addressLocality") or "") + (addr.get("streetAddress") or "")
+            area, dist = area_of(addr)
+            if not area:
+                continue
+            try:
+                st, en = iso(ev["startDate"]), iso(ev.get("endDate") or ev["startDate"])
+            except (KeyError, ValueError):
+                continue
+            en = max(en, st)
+            if not self.in_window(st, en) or (en - st).days > 200:
+                continue
+            title = strip_tags(ev.get("name"))
+            if not title or title in seen_titles:
+                continue
+            seen_titles.add(title)
+            desc = strip_tags(ev.get("description"))
+            org = ev.get("organizer") or {}
+            org = (org[0] if isinstance(org, list) and org else org) if not isinstance(org, dict) else org
+            offers = ev.get("offers") or []
+            offers = offers if isinstance(offers, list) else [offers]
+            prices = [float(o.get("price")) for o in offers if isinstance(o, dict) and str(o.get("price", "")).replace(".", "", 1).isdigit()]
+            if prices and max(prices) == 0:
+                tk = "free"
+            elif prices:
+                tk = "paid"
+            else:
+                full = title + " " + desc
+                if re.search(r"免費(入場|參加|參與|報名|活動)|免報名費|不收費", full):
+                    tk = "free"
+                elif re.search(r"(NT\$|NTD|\$|＄)\s?\d|\d[\d,]*\s?元|票價|早鳥|報名費|費用[:：｜|]\s?\d", full):
+                    tk = "paid"
+                else:
+                    tk = ""
+            price = ("免費" if tk == "free" else (f"{int(min(prices))} 元起" if prices else ""))
+            v = self.venue(strip_tags(loc.get("name")) or addr, addr, area, dist, None, None)
+            self.add(id="acc-" + i, t=title, c=guess_cat(title + " " + desc[:80], "15"),
+                     s=[[st.strftime("%Y-%m-%dT%H:%M"), en.strftime("%Y-%m-%dT%H:%M"), v, price]],
+                     u=url, src="活動通", unit=strip_tags(org.get("name") if isinstance(org, dict) else ""),
+                     desc=desc[:160], hit=0, tk=tk)
+
+    def twtc(self):
+        first = get_html(TWTC)
+        pages = [(self.today.year, first)]
+        # 下一季的檔期表要用 ASP.NET 的表單送出取得
+        q = (self.today.month - 1) // 3 + 1
+        nxt = [(self.today.year + (q + k - 1) // 4, (q + k - 1) % 4 + 1) for k in (1, 2)]
+        hidden = dict(re.findall(r'<input type="hidden" name="([^"]+)" id="[^"]*" value="([^"]*)"', first))
+        for y, m in nxt:
+            data = {**{k: html.unescape(v) for k, v in hidden.items()}, "__EVENTTARGET": "ctl00$body$ddlMoth",
+                    "__EVENTARGUMENT": "", "ctl00$body$ddlYear": str(y), "ctl00$body$ddlMoth": str(m)}
+            try:
+                pages.append((y, get_html(TWTC, data)))
+            except Exception as ex:
+                print(f"[警告] 世貿 {y} Q{m} 失敗：{ex}")
+            time.sleep(1)
+        seen = set()
+        for year, page in pages:
+            m = re.search(r'id="body_lblcontent1">(.*?)</span>', page, re.S)
+            if not m:
+                continue
+            for row in re.findall(r"<tr>(.*?)</tr>", m.group(1), re.S):
+                cells = re.findall(r"<td>(.*?)</td>", row, re.S)
+                if len(cells) < 5:
+                    continue
+                hall = strip_tags(cells[4])
+                if hall not in TWTC_HALLS:
+                    continue  # 略過臺中會展中心
+                dm = re.findall(r"(\d{1,2})/(\d{1,2})", cells[0])
+                if not dm:
+                    continue
+                try:
+                    st = datetime(year, int(dm[0][0]), int(dm[0][1]))
+                    e2 = dm[-1]
+                    en = datetime(year + (1 if int(e2[0]) < int(dm[0][0]) else 0), int(e2[0]), int(e2[1]), 23, 59)
+                except ValueError:
+                    continue
+                head = cells[1].split("<br")[0]
+                link = re.search(r'<a href="([^"]+)"', head)
+                title = strip_tags(head)
+                if not title:
+                    continue
+                more = re.search(r'href="(exhibition_more\.aspx[^"]+)"', cells[1])
+                url = link.group(1).strip() if link and link.group(1).startswith("http") else (
+                    "https://www.twtc.com.tw/" + html.unescape(more.group(1)) if more else TWTC)
+                if (title, st) in seen or not self.in_window(st, en):
+                    continue
+                seen.add((title, st))
+                v = self.venue(hall, TWTC_HALLS[hall], *area_of(TWTC_HALLS[hall]), None, None)
+                self.add(id="twtc-" + hashlib.md5(f"{st:%Y%m%d}{title}".encode()).hexdigest()[:10], t=title,
+                         c="market" if MARKET_RE.search(title) else "6",
+                         s=[[st.strftime("%Y-%m-%dT%H:%M"), en.strftime("%Y-%m-%dT%H:%M"), v, ""]],
+                         u=url, src="台北世貿／南港展覽館", unit=strip_tags(cells[2].replace("<br />", "、")),
+                         desc="", hit=0, tk="")
+
     def markets(self):
         for m in json.load(open(os.path.join(HERE, "markets.json"), encoding="utf-8")):
             v = self.venue(m["venue"], m["addr"], m["area"], m["dist"], m.get("lat"), m.get("lng"))
@@ -159,16 +320,23 @@ class Builder:
 
 def main():
     b = Builder()
-    for name, step in (("文化部", b.culture), ("新北市", b.ntpc), ("市集", b.markets)):
+    for name, step in (("文化部", b.culture), ("新北市", b.ntpc), ("活動通", b.accupass),
+                       ("世貿／南港展覽館", b.twtc), ("市集", b.markets)):
         n = len(b.events)
         try:
             step()
         except Exception as ex:  # 一個來源壞掉不影響其他來源
             print(f"[警告] {name} 失敗：{ex}")
-        print(f"{name}：{len(b.events) - n} 個活動")
+        print(f"{name}：{len(b.events) - n} 個活動", flush=True)
     if len(b.events) < 50:
         raise SystemExit("活動數量異常偏少，不輸出，保留舊資料")
-    data = {"updated": datetime.now().strftime("%Y-%m-%d %H:%M"), "venues": b.venues, "events": b.events}
+    places = json.load(open(os.path.join(HERE, "venues.json"), encoding="utf-8"))
+    norm = lambda x: (x or "").lower().replace("臺", "台").replace(" ", "")
+    for v in b.venues:  # 標記每個場地屬於哪個熱門場地（網頁「場地」篩選用）
+        hay = norm(v["n"] + v["a"])
+        v["p"] = next((i for i, p in enumerate(places) if any(norm(m) in hay for m in p["match"])), -1)
+    data = {"updated": datetime.now().strftime("%Y-%m-%d %H:%M"), "places": [p["name"] for p in places],
+            "venues": b.venues, "events": b.events}
     with open(os.path.join(HERE, "events.json"), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     print(f"共 {len(b.events)} 個活動、{len(b.venues)} 個場地")

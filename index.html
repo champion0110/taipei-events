@@ -65,13 +65,15 @@ h1{font-size:clamp(32px,6vw,48px);line-height:1.05;font-weight:900;margin:0;text
 .tag{display:inline-block;font-size:13px;font-weight:700;color:#fff;background:var(--c);padding:1px 8px;border-radius:6px;margin-right:6px;vertical-align:2px}
 .tag.k{color:#1d1600}
 .free{color:var(--exhibit);font-weight:700}.paid{font-weight:700;color:var(--ink)}
-.desc{grid-column:2;font-size:14px;margin:2px 0 0;color:var(--ink);opacity:.85}
+.desc{grid-column:2;font-size:14px;margin:2px 0 0;color:var(--ink);opacity:.85;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.desc.open{display:block}
+.dmore{grid-column:2;justify-self:start;font:inherit;font-size:13px;font-weight:700;color:var(--stage);background:none;border:0;padding:6px 0;min-height:32px;cursor:pointer}
 .more{display:block;margin:20px auto;font:inherit;font-weight:700;padding:12px 26px;border-radius:999px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;min-height:44px}
 .more[hidden]{display:none}
 .empty{padding:40px 0;color:var(--mute);text-align:center}
 .empty button{margin-top:12px}
 footer{border-top:1px solid var(--line);padding:20px 0 40px;color:var(--mute);font-size:13px}
-@media(max-width:600px){.panel{position:static}.ev{grid-template-columns:minmax(0,1fr)}.meta,.desc{grid-column:1}.tm{font-size:17px}.tm small{display:inline;margin-left:6px}.line{padding-left:34px}.line::before{left:9px;width:6px}.stn::before{left:-32px;width:16px;height:16px;border-width:4px}.ev::before{left:-29px}}
+@media(max-width:600px){.panel{position:static}.ev{grid-template-columns:minmax(0,1fr)}.meta,.desc,.dmore{grid-column:1}.tm{font-size:17px}.tm small{display:inline;margin-left:6px}.line{padding-left:34px}.line::before{left:9px;width:6px}.stn::before{left:-32px;width:16px;height:16px;border-width:4px}.ev::before{left:-29px}}
 @media(prefers-reduced-motion:no-preference){.ev{animation:in .25s ease-out both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
 </style>
 </head>
@@ -103,7 +105,7 @@ footer{border-top:1px solid var(--line);padding:20px 0 40px;color:var(--mute);fo
 <div id="out" class="line" aria-live="polite"></div>
 <button class="more" id="moreBtn" hidden>顯示更多活動</button>
 
-<footer>資料來源：文化部「藝文活動」開放資料（<a href="https://cloud.culture.tw/" rel="noopener">cloud.culture.tw</a>）、新北市政府「活動訊息」開放資料（<a href="https://data.ntpc.gov.tw/" rel="noopener">data.ntpc.gov.tw</a>）、<a href="https://www.accupass.com/" rel="noopener">活動通 Accupass</a> 上公開的台北活動、<a href="https://www.twtc.com.tw/exhibition?p=home" rel="noopener">台北世貿與南港展覽館展覽檔期表</a>，華山、松菸、北流、小巨蛋、TICC、Legacy、Zepp、花博公園等場地官網，民眾透過 Google 表單投稿的活動（自動刊登，並標示投稿者名稱；內容由投稿者提供，本站未逐一查證），以及手動整理的固定假日市集。售票平台（KKTIX、拓元等）的演唱會可能不完整。「需購票」依票價、售票網站或活動說明判斷，「未標示」代表資料沒寫，不一定免費。場次、票價與是否售完請以主辦單位頁面為準。<span id="upd"></span></footer>
+<footer>資料來源：文化部「藝文活動」開放資料（<a href="https://cloud.culture.tw/" rel="noopener">cloud.culture.tw</a>）、新北市政府「活動訊息」開放資料（<a href="https://data.ntpc.gov.tw/" rel="noopener">data.ntpc.gov.tw</a>）、<a href="https://www.accupass.com/" rel="noopener">活動通 Accupass</a> 上公開的台北活動、<a href="https://www.twtc.com.tw/exhibition?p=home" rel="noopener">台北世貿與南港展覽館展覽檔期表</a>，華山、松菸、北流、小巨蛋、TICC、Legacy、Zepp、花博公園等場地官網，<a href="https://www.indievox.com/" rel="noopener">iNDIEVOX</a> 上的 Live House 演出，民眾透過 Google 表單投稿的活動（自動刊登，並標示投稿者名稱；內容由投稿者提供，本站未逐一查證），以及手動整理的固定假日市集。售票平台（KKTIX、拓元等）的演唱會可能不完整。「需購票」依票價、售票網站或活動說明判斷，「未標示」代表資料沒寫，不一定免費。場次、票價與是否售完請以主辦單位頁面為準。<span id="upd"></span></footer>
 </div>
 
 <script>
@@ -181,8 +183,10 @@ function card(h){
   const link=/^https?:\/\//.test(e.u)?e.u:'';
   return `<article class="ev" style="--c:${cat.c}">${tm}<h3><span class="tag ${cat.k==='kids'?'k':''}">${esc(cat.n)}</span>${link?`<a href="${esc(link)}" rel="noopener">${esc(e.t)}</a>`:esc(e.t)}</h3>
   <div class="meta"><span><a href="${esc(map)}" rel="noopener">${esc(v.n)}</a>${v.d?'・'+esc(v.c.replace('市',''))+esc(v.d):''}</span>${price}${extra}${e.by?`<span class="by">投稿：${esc(e.by)}</span>`:''}${e.unit&&e.unit!==e.src?`<span>主辦：${esc(e.unit.slice(0,30))}</span>`:''}${e.src?`<span>${esc(e.src)}</span>`:''}</div>
-  ${e.desc?`<p class="desc">${esc(e.desc)}</p>`:''}</article>`;
+  ${e.desc?`<p class="desc">${esc(e.desc)}</p>${e.desc.length>70?'<button type="button" class="dmore" aria-expanded="false">展開介紹</button>':''}`:''}</article>`;
 }
+// 有具體時間的排前面，只有日期（全天）的排在當天最後
+const tkey=h=>(h.f[0].slice(11)==='00:00'&&h.f[1].slice(11)==='23:59'?'99':'')+h.f[0].slice(11);
 function render(){
   if(!DATA)return;
   const{from,to,hits}=compute();
@@ -194,7 +198,7 @@ function render(){
   if(S.sort==='hot'){groups=[['熱門活動','',hits.slice().sort(byHot)]]}
   else{
     const days={};for(const h of hits)if(!h.long)(days[h.day]??=[]).push(h);
-    groups=Object.keys(days).sort().map(d=>[label(d),'',days[d].sort((a,b)=>a.f[0].slice(11).localeCompare(b.f[0].slice(11)))]);
+    groups=Object.keys(days).sort().map(d=>[label(d),'',days[d].sort((a,b)=>tkey(a).localeCompare(tkey(b)))]);
     const longs=hits.filter(h=>h.long).sort(byHot);
     if(longs.length)groups.push(['期間都可以去','展覽與長期活動',longs]);
   }
@@ -214,7 +218,7 @@ document.querySelector('.panel').addEventListener('click',ev=>{
   else if('tk' in d)S.tk=d.tk;
   update();
 });
-$('out').addEventListener('click',ev=>{if(ev.target.id==='reset'){S.q='';$('q').value='';S.areas.clear();S.cats.clear();S.tk='';S.place=-1;S.when='30d';update()}});
+$('out').addEventListener('click',ev=>{const dm=ev.target.closest('.dmore');if(dm){const d=dm.previousElementSibling,o=d.classList.toggle('open');dm.textContent=o?'收合介紹':'展開介紹';dm.setAttribute('aria-expanded',o);return}if(ev.target.id==='reset'){S.q='';$('q').value='';S.areas.clear();S.cats.clear();S.tk='';S.place=-1;S.when='30d';update()}});
 let tmr;$('q').addEventListener('input',()=>{clearTimeout(tmr);tmr=setTimeout(()=>{S.q=$('q').value;S.shown=40;render()},150)});
 $('f').addEventListener('submit',ev=>{ev.preventDefault();S.q=$('q').value;render()});
 $('d1').addEventListener('change',()=>{S.d1=$('d1').value;render()});

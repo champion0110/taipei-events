@@ -176,5 +176,86 @@ def expopark(get):
     return out
 
 
+# iNDIEVOX：獨立音樂與 Live House 售票平台。列表只有日期，場地、時間、票價寫在節目介紹的文字裡，
+# 只收能確認在大台北的場次。
+TAIPEI_LIVEHOUSES = ["the wall", "這牆", "河岸留言", "女巫店", "revolver", "pipe", "corner house", "海邊的卡夫卡",
+                     "月見ル君想フ", "legacy", "凝聚力", "a room", "sappho", "也門", "台北流行音樂中心", "臺北流行音樂中心",
+                     "zepp new taipei", "華山", "松山文創", "三創", "小巨蛋", "大巨蛋"]
+CITY_RE = re.compile(r"(臺北|台北|新北|基隆|桃園)(市)?")
+OTHER_CITY_RE = re.compile(r"台中|臺中|taichung|高雄|kaohsiung|台南|臺南|tainan|新竹|苗栗|彰化|南投|雲林|嘉義|屏東|宜蘭|花蓮|台東|臺東|澎湖|金門|馬祖")
+
+
+def indievox(get):
+    page = get("https://www.indievox.com/activity/list")
+    out = []
+    for href, alt, when in re.findall(
+            r'<a href="(https://www\.indievox\.com/activity/detail/[A-Za-z0-9_]+)">.*?alt="([^"]*)".*?'
+            r'<div class="date">(.*?)</div>', page, re.S):
+        dates = re.findall(r"(\d{4})/(\d{1,2})/(\d{1,2})", when)
+        if not dates:
+            continue
+        try:
+            detail = get(href)
+        except Exception:
+            continue
+        body = detail[detail.find("節目介紹"):detail.find("end: 節目介紹")] or detail
+        t = html.unescape(re.sub(r"[ \t\xa0]+", " ", re.sub(r"<br ?/?>|</p>|</li>|</span>", "\n", body)))
+        t = re.sub(r"<[^>]+>", "", t)
+        lines = [x.strip() for x in t.split("\n") if x.strip()]
+        title = text(alt)
+        # 場地：「地點｜名稱（地址）」
+        venue, addr = "", ""
+        for ln in lines:
+            m = re.search(r"(?:演出)?(?:地點|場地)\s*[｜|:：]\s*(.+)", ln)
+            if m:
+                v = m.group(1).strip()
+                a = re.search(r"[（(]\s*(.+?)\s*[)）]", v)
+                venue = re.sub(r"\s*[（(].*$", "", v)[:60]
+                if a:
+                    addr = a.group(1)
+                if addr or venue:
+                    break
+        hay = (addr + venue).lower()
+        if OTHER_CITY_RE.search(hay) or OTHER_CITY_RE.search(re.sub(r".*[-－—–]\s*", "", title)[:8]):
+            continue  # 台中、高雄等外縣市場次
+        if CITY_RE.search(addr):
+            pass
+        elif any(k in hay for k in TAIPEI_LIVEHOUSES) or (not venue and CITY_RE.search(title)):
+            addr = addr or "台北市"
+        else:
+            continue  # 判斷不出在大台北，不收
+        # 日期：單日用列表日期；巡演（日期區間）要在介紹裡找到台北場的日期
+        if len(dates) == 1 or dates[0] == dates[-1]:
+            y, mo, d = dates[0]
+        else:
+            m = None
+            for ln in lines:
+                if CITY_RE.search(ln):
+                    m = re.search(r"(\d{1,2})[./月](\d{1,2})", ln)
+                    if m:
+                        break
+            if not m:
+                continue
+            mo, d = m.group(1), m.group(2)
+            y = dates[0][0] if int(mo) >= int(dates[0][1]) else dates[-1][0]
+        hh = mm = None
+        for ln in lines:
+            if re.search(r"時間", ln):
+                m = re.search(r"(\d{1,2})[:：](\d{2})\s*(?:開演|演出|開始)", ln) or re.search(r"(\d{1,2})[:：](\d{2})", ln)
+                if m:
+                    hh, mm = int(m.group(1)), int(m.group(2))
+                    break
+        try:
+            st = datetime(int(y), int(mo), int(d), hh or 0, mm or 0)
+        except ValueError:
+            continue
+        en = st + timedelta(hours=2) if hh is not None else st.replace(hour=23, minute=59)
+        price = next((re.sub(r"^.*?票價\s*[｜|:：]\s*", "", ln)[:40] for ln in lines if "票價" in ln), "")
+        free = bool(re.search(r"免費|自由入場", price))
+        out.append({"t": title, "st": st, "en": en, "venue": venue or "（見活動頁）", "addr": addr, "u": href,
+                    "src": "iNDIEVOX", "tk": "free" if free else "paid", "price": price, "cat": "1"})
+    return out
+
+
 ALL = [("華山1914", huashan), ("松山文創園區", songshan), ("臺北流行音樂中心", tmc), ("臺北小巨蛋", arena),
-       ("TICC", ticc), ("Legacy", legacy), ("Zepp New Taipei", zepp), ("花博公園", expopark)]
+       ("TICC", ticc), ("Legacy", legacy), ("Zepp New Taipei", zepp), ("花博公園", expopark), ("iNDIEVOX", indievox)]

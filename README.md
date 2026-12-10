@@ -5,9 +5,9 @@
 ## 資料來源
 - 文化部「藝文活動」開放資料（cloud.culture.tw）
 - 新北市政府「活動訊息」開放資料（data.ntpc.gov.tw）
-- 活動通 Accupass：企業、品牌、民間單位舉辦的台北活動（讀取活動頁公開的 schema.org 資料，限速 4 條連線）
+- 活動通 Accupass：企業、品牌、民間單位舉辦的台北活動（約 90 個關鍵字與熱門場地搜尋，讀取活動頁公開的 schema.org 資料，限速 4 條連線）
 - 台北世貿／南港展覽館展覽檔期表：企業與公協會主辦的展覽
-- 場地官網（`venue_sources.py`）：華山1914、松山文創園區、臺北流行音樂中心、臺北小巨蛋、TICC、Legacy、Zepp New Taipei、花博公園
+- 場地官網（`venue_sources.py`）：華山1914、松山文創園區、臺北流行音樂中心、臺北小巨蛋、TICC、Legacy、Zepp New Taipei、花博公園、iNDIEVOX（Live House 演出，只收能確認在大台北的場次）
 - 民眾投稿：Google 表單回應試算表，自動刊登並標示投稿者名稱
 - `markets.json`：手動整理的固定假日市集，可以自行增減
 

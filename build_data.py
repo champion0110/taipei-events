@@ -29,9 +29,14 @@ HORIZON_DAYS = 120
 UA = "Mozilla/5.0 (compatible; taipei-events-builder; +https://github.com/champion0110/taipei-events)"
 ACCUPASS_KEYWORDS = ["", "音樂", "展覽", "市集", "親子", "講座", "工作坊", "手作", "派對", "運動", "路跑", "戶外",
                      "美食", "品酒", "咖啡", "讀書會", "電影", "藝術", "設計", "科技", "創業", "免費", "瑜珈", "攝影",
-                     "寵物", "動漫", "遊戲", "脫口秀", "交友", "導覽"]
+                     "寵物", "動漫", "遊戲", "脫口秀", "交友", "導覽",
+                     "聖誕", "跨年", "演唱會", "爵士", "古典", "獨立音樂", "電音", "劇場", "舞蹈", "親子活動", "親子共學",
+                     "研討會", "論壇", "講堂", "健行", "登山", "露營", "烘焙", "料理", "花藝", "香氛", "陶藝", "繪畫",
+                     "插畫", "書法", "茶", "啤酒", "威士忌", "桌遊", "密室", "AI", "行銷", "投資", "理財", "職涯",
+                     "語言交換", "英文", "日文", "冥想", "身心靈", "公益", "志工", "永續", "貓", "快閃店", "藝文",
+                     "板橋", "新莊", "信義區", "中山區", "大安區", "松山區", "內湖", "南港", "士林", "淡水", "桃園"]
 # 熱門場地也拿來搜尋（場地清單與網頁的「場地」篩選共用 venues.json）
-ACCUPASS_MAX_EVENTS = 1000   # 每天最多讀幾個活動頁
+ACCUPASS_MAX_EVENTS = 1800   # 每天最多讀幾個活動頁
 ACCUPASS_WORKERS = 4        # 同時連線數，保持小數字避免造成對方負擔
 ACCUPASS_DELAY = 0.3
 TWTC = "https://www.twtc.com.tw/exhibition?p=home"
@@ -449,7 +454,21 @@ class Builder:
 
 PLACES = json.load(open(os.path.join(HERE, "venues.json"), encoding="utf-8"))
 
+def dedupe(b):
+    """不同來源（或同一來源重複登錄）的同一個活動只留一筆：標題相同、第一場同一天就算重複，保留較早加入的來源。"""
+    seen, out, drop = set(), [], 0
+    for e in b.events:
+        k = (norm_title(e["t"]), e["s"][0][0][:10])
+        if k in seen:
+            drop += 1
+            continue
+        seen.add(k)
+        out.append(e)
+    b.events = out
+    print(f"去除重複：{drop} 筆")
+
 def write(b):
+    dedupe(b)
     norm = lambda x: (x or "").lower().replace("臺", "台").replace(" ", "")
     for v in b.venues:  # 標記每個場地屬於哪些熱門場地（網頁「場地」篩選用）
         hay = norm(v["n"] + v["a"])

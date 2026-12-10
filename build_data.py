@@ -478,8 +478,46 @@ def main_full():
         print(f"{name}：{len(b.events) - n} 個活動", flush=True)
     if len(b.events) < 50:
         raise SystemExit("活動數量異常偏少，不輸出，保留舊資料")
+    keep_previous_if_dropped(b)
     write(b)
     set_output(True)
+
+def bucket(ev_id):
+    """依 id 前綴分辨來源；文化部的 id 沒有前綴。"""
+    for pre in ("ntpc-", "v-", "sub-", "acc-", "twtc-", "mkt-"):
+        if ev_id.startswith(pre):
+            return pre
+    return "culture"
+
+def keep_previous_if_dropped(b):
+    """某個來源這次抓到的數量比線上少一半以上（對方網站暫時出錯），就沿用線上那個來源的舊資料。"""
+    try:
+        req = urllib.request.Request(CONFIG["site_url"].rstrip("/") + "/events.json",
+                                     headers={"User-Agent": "taipei-events-builder", "Cache-Control": "no-cache"})
+        live = json.load(urllib.request.urlopen(req, timeout=60))
+    except Exception as ex:
+        print(f"[提醒] 讀不到線上資料，略過來源數量檢查：{ex}")
+        return
+    old, new = {}, {}
+    for e in live.get("events", []):
+        old.setdefault(bucket(e["id"]), []).append(e)
+    for e in b.events:
+        new[bucket(e["id"])] = new.get(bucket(e["id"]), 0) + 1
+    today = b.today.isoformat()
+    for k, evs in old.items():
+        if k == "sub-" or len(evs) < 20 or new.get(k, 0) >= len(evs) / 2:
+            continue
+        print(f"[警告] 來源 {k} 只抓到 {new.get(k, 0)} 個（線上有 {len(evs)} 個），沿用線上舊資料")
+        b.events = [e for e in b.events if bucket(e["id"]) != k]
+        for e in evs:
+            sess = []
+            for st, en, vi, price in e["s"]:
+                if en[:10] < today:
+                    continue
+                v = live["venues"][vi]
+                sess.append([st, en, b.venue(v["n"], v["a"], v["c"], v["d"], v.get("lat"), v.get("lng")), price])
+            if sess:
+                b.events.append({**e, "s": sess})
 
 def main_submissions_only():
     site = CONFIG["site_url"].rstrip("/") + "/events.json"

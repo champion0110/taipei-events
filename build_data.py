@@ -7,13 +7,14 @@
   3. 活動通 Accupass：民間、企業、品牌舉辦的台北活動（讀取活動頁公開的 schema.org 資料）
   4. 台北世貿／南港展覽館展覽檔期表：企業與公協會主辦的展覽
   5. 各場地官網（venue_sources.py）：華山、松菸、北流、小巨蛋、TICC、Legacy、Zepp、花博公園
-  6. 民眾投稿：GitHub Issues 上加了「核准」標籤的投稿（.github/ISSUE_TEMPLATE/submit-event.yml）
+  6. 民眾投稿：Google 表單回應試算表（config.json 的 sheet_csv_url），自動上架並顯示投稿者名稱
   7. markets.json：手動整理的固定市集（每週重複）
   另外 venues.json 是熱門場地清單：用來在活動通搜尋，以及網頁的「場地」篩選
 
-用法：python3 build_data.py
+用法：python3 build_data.py                    # 全部重抓（每天一次）
+      python3 build_data.py --submissions-only # 只更新投稿：以線上的 events.json 為底，換上最新投稿（每小時）
 """
-import hashlib, html, json, re, os, time, urllib.parse, urllib.request
+import csv, hashlib, html, io, json, re, os, time, urllib.parse, urllib.request
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -98,28 +99,27 @@ def guess_cat(text, default="15"):
             return c
     return default
 
-APPROVED_LABEL = "核准"
+CONFIG = json.load(open(os.path.join(HERE, "config.json"), encoding="utf-8"))
 
 def norm_title(t):
     return re.sub(r"[\s　\-–—_|｜:：·・,，.。!！?？'\"「」『』《》()（）【】\[\]]", "", (t or "").lower())
 
-def parse_issue_form(body):
-    """GitHub 表單投稿的內容是「### 欄位名」接著值。"""
-    out = {}
-    for name, val in re.findall(r"^###\s+(.+?)\s*\n(.*?)(?=^###\s|\Z)", body, re.S | re.M):
-        val = val.strip()
-        out[name.strip()] = "" if val == "_No response_" else val
-    return out
-
 def parse_when(s, end=False):
-    m = re.search(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?", s or "")
+    """看得懂 2026-12-20 14:00、2026/12/20 下午 2:00:00、2026/12/20 2:00:00 PM、只有日期。"""
+    s = s or ""
+    m = re.search(r"(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:\D*?(\d{1,2})[:：](\d{2}))?", s)
     if not m:
         return None
     y, mo, d, hh, mm = m.groups()
     try:
         if hh is None:
             return datetime(int(y), int(mo), int(d), 23 if end else 0, 59 if end else 0)
-        return datetime(int(y), int(mo), int(d), int(hh), int(mm))
+        h = int(hh)
+        if re.search(r"下午|晚上|PM|pm", s) and h < 12:
+            h += 12
+        elif re.search(r"上午|凌晨|AM|am", s) and h == 12:
+            h = 0
+        return datetime(int(y), int(mo), int(d), h, int(mm))
     except ValueError:
         return None
 
@@ -374,45 +374,65 @@ class Builder:
             print(f"  {name}：{added} 個", flush=True)
 
     def submissions(self):
-        """GitHub Issues 投稿：只收加了「核准」標籤的。"""
-        repo = os.environ.get("GITHUB_REPOSITORY", "champion0110/taipei-events")
-        headers = {"User-Agent": "taipei-events-builder", "Accept": "application/vnd.github+json"}
-        if os.environ.get("GITHUB_TOKEN"):
-            headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-        label = urllib.parse.quote(APPROVED_LABEL)
-        issues = []
-        for page in range(1, 6):
-            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues?labels={label}&state=all"
-                                         f"&per_page=100&page={page}", headers=headers)
-            batch = json.load(urllib.request.urlopen(req, timeout=60))
-            issues += [i for i in batch if "pull_request" not in i]
-            if len(batch) < 100:
-                break
-        for it in issues:
-            f = parse_issue_form(it.get("body") or "")
-            title = f.get("活動名稱", "").strip()
-            st, en = parse_when(f.get("開始時間", "")), parse_when(f.get("結束時間", ""), end=True)
-            if not title or not st:
-                print(f"  [略過] 投稿 #{it['number']}：活動名稱或開始時間格式不對", flush=True)
+        """Google 表單投稿：讀取回應試算表「發布到網路」的 CSV。投稿自動上架，並顯示投稿者名稱。
+        試算表裡如果加一欄「下架」並填任何字，那一筆就不會出現。"""
+        url = os.environ.get("SHEET_CSV_URL") or CONFIG.get("sheet_csv_url", "")
+        if not url:
+            print("  （尚未設定 Google 表單回應的 CSV 網址，略過）", flush=True)
+            return
+        req = urllib.request.Request(url, headers={"User-Agent": "taipei-events-builder"})
+        raw = urllib.request.urlopen(req, timeout=60).read().decode("utf-8-sig", "ignore")
+        rows = list(csv.reader(io.StringIO(raw)))
+        if not rows:
+            return
+        head = rows[0]
+        def col(*keys):
+            for i, h in enumerate(head):
+                if any(k.lower() in h.lower() for k in keys):
+                    return i
+            return None
+        C = {k: col(*v) for k, v in {
+            "ts": ("時間戳記", "timestamp"), "by": ("投稿者",), "title": ("活動名稱",), "start": ("開始",),
+            "end": ("結束",), "venue": ("地點名稱", "場地名稱"), "addr": ("地址",), "area": ("地區", "縣市"),
+            "cat": ("類型",), "tk": ("購票",), "price": ("票價",), "url": ("網址", "連結"), "org": ("主辦",),
+            "desc": ("簡介", "介紹"), "off": ("下架",)}.items()}
+        if C["title"] is None or C["start"] is None:
+            raise ValueError("試算表找不到「活動名稱」或「開始時間」欄位，請檢查表單題目名稱")
+        cats = {"音樂": "1", "戲劇": "2", "舞蹈": "2", "展覽": "6", "親子": "4", "講座": "7", "課程": "7",
+                "電影": "8", "市集": "market"}
+        seen = set()
+        for n, r in enumerate(rows[1:], start=2):
+            g = lambda k: (r[C[k]].strip() if C[k] is not None and C[k] < len(r) else "")
+            title = g("title")
+            if not title or g("off"):
+                continue
+            st, en = parse_when(g("start")), parse_when(g("end"), end=True)
+            if not st:
+                print(f"  [略過] 試算表第 {n} 列：開始時間看不懂（{g('start')[:30]}）", flush=True)
                 continue
             if en is None:  # 沒填結束時間：有開始時刻就算兩小時，只有日期就算整天
                 en = st.replace(hour=23, minute=59) if (st.hour, st.minute) == (0, 0) else st + timedelta(hours=2)
             en = max(en, st)
-            if not self.in_window(st, en):
+            if not self.in_window(st, en) or (en - st).days > 200:
                 continue
-            addr = f.get("地址", "").strip()
+            key = (norm_title(title), st.date())
+            if key in seen:  # 同一活動重複投稿，只留第一筆
+                continue
+            seen.add(key)
+            addr = g("addr")
             area, dist = area_of(addr)
             if not area:
-                area = {"台北市": "台北市", "新北市": "新北市", "基隆市": "基隆市", "桃園市": "桃園市"}.get(f.get("地區", "").strip(), "台北市")
-            v = self.venue(f.get("地點名稱", "").strip() or addr, addr, area, dist, None, None)
-            url = f.get("活動網址", "").strip()
-            tk = {"免費": "free", "需購票或付費報名": "paid"}.get(f.get("是否需要購票", "").strip(), "")
-            cats = {"音樂": "1", "戲劇舞蹈": "2", "展覽": "6", "親子": "4", "講座課程": "7", "電影": "8", "市集": "market"}
-            self.add(id=f"gh-{it['number']}", t=title[:120], c=cats.get(f.get("類型", "").strip(), "15"),
-                     s=[[st.strftime("%Y-%m-%dT%H:%M"), en.strftime("%Y-%m-%dT%H:%M"), v, f.get("票價", "").strip()[:40]]],
-                     u=url if re.match(r"https?://", url) else it["html_url"], src="民眾投稿",
-                     unit=f.get("主辦單位", "").strip()[:60], desc=re.sub(r"\s+", " ", f.get("活動簡介", ""))[:160],
-                     hit=0, tk=tk)
+                area = next((a for a in ("台北市", "新北市", "基隆市", "桃園市") if a[:2] in g("area")), "台北市")
+            v = self.venue(g("venue")[:60] or addr[:60], addr[:80], area, dist, None, None)
+            link = g("url")
+            tkv = g("tk")
+            tk = "free" if "免費" in tkv else ("paid" if re.search(r"購票|付費|收費", tkv) else "")
+            self.add(id="sub-" + hashlib.md5(f"{g('ts')}{title}".encode()).hexdigest()[:10], t=title[:120],
+                     c=next((c for k, c in cats.items() if k in g("cat")), guess_cat(title, "15")),
+                     s=[[st.strftime("%Y-%m-%dT%H:%M"), en.strftime("%Y-%m-%dT%H:%M"), v, g("price")[:40]]],
+                     u=link if re.match(r"https?://\S+$", link) else "", src="民眾投稿",
+                     unit=g("org")[:60], by=(g("by") or "未具名")[:30],
+                     desc=re.sub(r"\s+", " ", g("desc"))[:160], hit=0, tk=tk)
 
     def markets(self):
         for m in json.load(open(os.path.join(HERE, "markets.json"), encoding="utf-8")):
@@ -427,7 +447,25 @@ class Builder:
                          src="固定市集", unit="", desc=m.get("note", ""), hit=0,
                          tk="free" if is_free(m.get("price", "")) else "")
 
-def main():
+PLACES = json.load(open(os.path.join(HERE, "venues.json"), encoding="utf-8"))
+
+def write(b):
+    norm = lambda x: (x or "").lower().replace("臺", "台").replace(" ", "")
+    for v in b.venues:  # 標記每個場地屬於哪些熱門場地（網頁「場地」篩選用）
+        hay = norm(v["n"] + v["a"])
+        v["p"] = [i for i, p in enumerate(PLACES) if any(norm(m) in hay for m in p["match"])]
+    data = {"updated": datetime.now().strftime("%Y-%m-%d %H:%M"), "places": [p["name"] for p in PLACES],
+            "form_url": CONFIG.get("form_url", ""), "venues": b.venues, "events": b.events}
+    with open(os.path.join(HERE, "events.json"), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"共 {len(b.events)} 個活動、{len(b.venues)} 個場地")
+
+def set_output(changed):
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"changed={'true' if changed else 'false'}\n")
+
+def main_full():
     b = Builder()
     for name, step in (("文化部", b.culture), ("新北市", b.ntpc), ("場地官網", b.official),
                        ("民眾投稿", b.submissions), ("活動通", b.accupass),
@@ -440,16 +478,33 @@ def main():
         print(f"{name}：{len(b.events) - n} 個活動", flush=True)
     if len(b.events) < 50:
         raise SystemExit("活動數量異常偏少，不輸出，保留舊資料")
-    places = json.load(open(os.path.join(HERE, "venues.json"), encoding="utf-8"))
-    norm = lambda x: (x or "").lower().replace("臺", "台").replace(" ", "")
-    for v in b.venues:  # 標記每個場地屬於哪個熱門場地（網頁「場地」篩選用）
-        hay = norm(v["n"] + v["a"])
-        v["p"] = [i for i, p in enumerate(places) if any(norm(m) in hay for m in p["match"])]
-    data = {"updated": datetime.now().strftime("%Y-%m-%d %H:%M"), "places": [p["name"] for p in places],
-            "venues": b.venues, "events": b.events}
-    with open(os.path.join(HERE, "events.json"), "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"共 {len(b.events)} 個活動、{len(b.venues)} 個場地")
+    write(b)
+    set_output(True)
+
+def main_submissions_only():
+    site = CONFIG["site_url"].rstrip("/") + "/events.json"
+    req = urllib.request.Request(site, headers={"User-Agent": "taipei-events-builder", "Cache-Control": "no-cache"})
+    live = json.load(urllib.request.urlopen(req, timeout=60))
+    if len(live.get("events", [])) < 50:
+        raise SystemExit("線上資料異常，不更新")
+    b = Builder()
+    b.venues = live["venues"]
+    b.vidx = {(v["n"], v["a"]): i for i, v in enumerate(b.venues)}
+    old = [e for e in live["events"] if e["id"].startswith("sub-")]
+    b.events = [e for e in live["events"] if not e["id"].startswith("sub-")]
+    b.submissions()
+    new = [e for e in b.events if e["id"].startswith("sub-")]
+    strip = lambda es: sorted(json.dumps({k: v for k, v in e.items()}, ensure_ascii=False, sort_keys=True) for e in es)
+    if strip(old) == strip(new) and live.get("form_url", "") == CONFIG.get("form_url", ""):
+        print(f"投稿沒有變動（{len(new)} 筆），不需要重新部署")
+        set_output(False)
+        return
+    print(f"投稿：{len(old)} → {len(new)} 筆")
+    write(b)
+    set_output(True)
 
 if __name__ == "__main__":
-    main()
+    if "--submissions-only" in sys.argv:
+        main_submissions_only()
+    else:
+        main_full()

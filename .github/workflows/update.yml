@@ -2,16 +2,14 @@ name: 每日更新活動資料並部署
 
 on:
   schedule:
-    - cron: "17 21 * * *"   # 台灣時間每天 05:17
-  workflow_dispatch:         # 可在 Actions 頁面手動執行
-  issues:
-    types: [labeled, unlabeled, edited, closed, reopened]   # 投稿加上或拿掉「核准」時重建
+    - cron: "17 21 * * *"   # 台灣時間每天 05:17：全部重抓
+    - cron: "47 * * * *"    # 每小時：只更新 Google 表單投稿
+  workflow_dispatch:         # 可在 Actions 頁面手動執行（全部重抓）
   push:
     branches: [main]
 
 permissions:
   contents: read
-  issues: read
   pages: write
   id-token: write
 
@@ -21,31 +19,41 @@ concurrency:
 
 jobs:
   build:
-    # 投稿相關的變動只在跟「核准」有關時才重建
-    if: github.event_name != 'issues' || contains(github.event.issue.labels.*.name, '核准') || github.event.label.name == '核准'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      changed: ${{ steps.data.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: 抓取活動資料
+        id: data
         env:
           TZ: Asia/Taipei
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 build_data.py
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [ "$SCHEDULE" = "47 * * * *" ]; then
+            python3 build_data.py --submissions-only
+          else
+            python3 build_data.py
+          fi
       - name: 準備網站檔案
+        if: steps.data.outputs.changed == 'true'
         run: |
           mkdir -p _site
           cp index.html events.json _site/
       - uses: actions/configure-pages@v5
+        if: steps.data.outputs.changed == 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.data.outputs.changed == 'true'
         with:
           path: _site
 
   deploy:
     needs: build
+    if: needs.build.outputs.changed == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
